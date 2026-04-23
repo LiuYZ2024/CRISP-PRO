@@ -19,5 +19,17 @@ dataset:
 
 model:
   drug_emb: ../../data/drug_embeddings/embeddings_lincs_sciplex3.parquet
+  drug_encoder_mode: original
+  multimodal_drug:
+    use_fake_modal_data: false
+    d_model: 128
+    fusion_num_heads: 4
+    fusion_ffn_hidden_dim: 256
+    dropout: 0.1
+    image_seq_len: 16
+    image_feature_dim: 256
+    graph_seq_len: 12
+    graph_feature_dim: 256
+    fake_modal_seed: 17
     
 

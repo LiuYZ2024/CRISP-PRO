@@ -112,6 +112,8 @@ class Trainer:
         mmd_co=0.1,
         celltype_co=1,
         seed=0,
+        drug_encoder_mode="original",
+        multimodal_drug_config=None,
     ):
         self.autoencoder = PertAE(
             self.datasets["training"].num_genes,
@@ -125,6 +127,8 @@ class Trainer:
             seed=seed,
             hparams=hparams,
             FM_ndim=self.datasets["training"].paired_cell_embeddings.shape[1],
+            drug_encoder_mode=drug_encoder_mode,
+            multimodal_drug_config=multimodal_drug_config,
         )
 
     def load_model(self,model_path):
@@ -140,6 +144,7 @@ class Trainer:
                        FM_emb='X_scGPT', 
                        smile=None, 
                        smile_df=None, 
+                       drug_modal_inputs=None,
                        return_adata=True
                        ):
         '''
@@ -192,6 +197,7 @@ class Trainer:
             emb_drugs,
             emb_covs=None,
             drugs_pre=drugs_pre,
+            drug_modal_inputs=drug_modal_inputs,
         )
         
         if return_adata:

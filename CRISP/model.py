@@ -12,6 +12,10 @@ import torch
 import torch.nn.functional as F
 from torch import nn
 from CRISP.losses import MMDloss, AFMSELoss, loss_adapt
+from CRISP.multimodal_drug_encoder import (
+    MultimodalDrugEncoder,
+    MultimodalDrugEncoderConfig,
+)
 
 def _move_inputs(*inputs, device="cuda"):
     def mv_input(x):
@@ -84,6 +88,8 @@ class PertAE(torch.nn.Module):
         seed=0,
         hparams="",
         FM_ndim = 512,
+        drug_encoder_mode="original",
+        multimodal_drug_config=None,
     ):
     
         super(PertAE, self).__init__()
@@ -95,6 +101,12 @@ class PertAE(torch.nn.Module):
         self.num_celltypes = num_celltypes
         self.device = device
         self.FM_ndim = FM_ndim
+        self.drug_encoder_mode = drug_encoder_mode
+        self.multimodal_drug_config = MultimodalDrugEncoderConfig.from_dict(
+            multimodal_drug_config,
+            enabled=(drug_encoder_mode == "multimodal"),
+        )
+        self.multimodal_drug_encoder = None
         
         if self.num_covariates==[0]:
             self.num_latents = int(2) # drug, genes, celltype
@@ -116,6 +128,8 @@ class PertAE(torch.nn.Module):
             "num_celltypes": num_celltypes,
             "FM_ndim": FM_ndim,
             "hparams": hparams,
+            "drug_encoder_mode": drug_encoder_mode,
+            "multimodal_drug_config": self.multimodal_drug_config.to_dict(),
         }
 
         self.encoder_FM = MLP(
@@ -170,6 +184,13 @@ class PertAE(torch.nn.Module):
                 + [1],
                 dropout=self.hparams['dropout'],
             )
+            if self.drug_encoder_mode == "multimodal":
+                self.multimodal_drug_encoder = MultimodalDrugEncoder(
+                    rdkit_feature_dim=self.drug_embeddings.embedding_dim,
+                    config=self.multimodal_drug_config,
+                )
+            else:
+                self.multimodal_drug_encoder = None
 
         # randomly initialize other covariates except from cell type
         if self.num_covariates == [0]:
@@ -204,6 +225,10 @@ class PertAE(torch.nn.Module):
             + get_params(self.decoder, True)
             + get_params(self.drug_embeddings, has_drugs and embedding_requires_grad)
             + get_params(self.drug_embedding_encoder, has_drugs)
+            + get_params(
+                self.multimodal_drug_encoder,
+                has_drugs and self.multimodal_drug_encoder is not None,
+            )
         )
 
         if self.num_covariates != [0]:
@@ -286,7 +311,13 @@ class PertAE(torch.nn.Module):
 
         return self.hparams
 
-    def compute_drug_embeddings_(self, drugs_idx=None, dosages=None, drugs_pre=None):
+    def compute_drug_embeddings_(
+        self,
+        drugs_idx=None,
+        dosages=None,
+        drugs_pre=None,
+        modal_inputs=None,
+    ):
         """
         Compute sum of drug embeddings, each of them multiplied by its dose-response curve.
         @param drugs_idx: A vector of dim [batch_size]. Each entry contains the index of the applied drug. The
@@ -319,6 +350,13 @@ class PertAE(torch.nn.Module):
             )
             latent_drugs = drugs_pre
 
+        if self.multimodal_drug_encoder is not None:
+            latent_drugs = self.multimodal_drug_encoder(
+                rdkit_features=latent_drugs,
+                drugs_idx=drugs_idx,
+                modal_inputs=modal_inputs,
+            )
+
         scaled_dosages = self.dosers(
             torch.concat([latent_drugs, torch.unsqueeze(dosages, dim=-1)], dim=1)
         ).squeeze()
@@ -341,6 +379,7 @@ class PertAE(torch.nn.Module):
         dosages=None,
         covariates=None,
         drugs_pre=None,
+        modal_inputs=None,
     ):
         """
         Predict the post-perturbation gene expression profile 
@@ -363,7 +402,10 @@ class PertAE(torch.nn.Module):
         
         if self.num_drugs > 0:
             drug_embedding = self.compute_drug_embeddings_(
-                drugs_idx=drugs_idx, dosages=dosages, drugs_pre=drugs_pre
+                drugs_idx=drugs_idx,
+                dosages=dosages,
+                drugs_pre=drugs_pre,
+                modal_inputs=modal_inputs,
             )
             latent_treated.append(drug_embedding)
 
@@ -400,6 +442,8 @@ class PertAE(torch.nn.Module):
         neg_degs=None,
         neg_celltype_idx=None,
         neg_covariates=None,
+        modal_inputs=None,
+        neg_modal_inputs=None,
     ):
         """
         Calculate loss and update parameters of model
@@ -412,6 +456,7 @@ class PertAE(torch.nn.Module):
             drugs_idx=drugs_idx,
             dosages=dosages,
             covariates=covariates,
+            modal_inputs=modal_inputs,
         )
         neg_gene_reconstructions, neg_latent_treated, neg_mu, neg_logvar = self.predict(
             genes=neg_genes,
@@ -419,6 +464,7 @@ class PertAE(torch.nn.Module):
             drugs_idx=neg_drugs_idx,
             dosages=neg_dosages,
             covariates=neg_covariates,
+            modal_inputs=neg_modal_inputs,
         )
 
         both_latent = torch.concatenate((latent_treated,neg_latent_treated))

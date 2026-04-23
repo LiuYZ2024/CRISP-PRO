@@ -50,7 +50,15 @@ def compute_cor(y_true, y_pred):
     cor_mtx = torch.corrcoef(torch.stack([y_true,y_pred],dim=0))
     return cor_mtx[0,1].item()
 
-def compute_prediction_CRISP(autoencoder, genes, cell_embeddings, emb_drugs, emb_covs=None, drugs_pre=None):
+def compute_prediction_CRISP(
+    autoencoder,
+    genes,
+    cell_embeddings,
+    emb_drugs,
+    emb_covs=None,
+    drugs_pre=None,
+    drug_modal_inputs=None,
+):
 
     gene_pred, latent_treated, mu, logvar = autoencoder.predict(
             genes=genes,
@@ -59,6 +67,7 @@ def compute_prediction_CRISP(autoencoder, genes, cell_embeddings, emb_drugs, emb
             dosages=emb_drugs[1],
             covariates=emb_covs,
             drugs_pre=drugs_pre,
+            modal_inputs=drug_modal_inputs,
         )
     gene_pred = gene_pred.detach()
     latent_treated = latent_treated.detach()

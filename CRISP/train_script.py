@@ -21,6 +21,12 @@ The defualt usage of CRISP is:
                                 --seed (Optional)
 """
 
+
+def _resolve_path(base_dir, maybe_path):
+    if maybe_path is None or os.path.isabs(maybe_path):
+        return maybe_path
+    return str((Path(base_dir) / maybe_path).resolve())
+
 if __name__ == "__main__":
 
     parser = argparse.ArgumentParser(description="Training script")
@@ -33,6 +39,26 @@ if __name__ == "__main__":
     parser.add_argument("--FM_key",type=str, default=None,help="key of FM embeddings")
     parser.add_argument("--drug_emb", type=str, default=None, help="Path of drug embeddings")
     parser.add_argument("--data_path", type=str, default=None, help="Path of adata")
+    parser.add_argument(
+        "--drug_encoder_mode",
+        type=str,
+        default=None,
+        choices=["original", "multimodal"],
+        help="Select original or multimodal drug encoder.",
+    )
+    parser.add_argument(
+        "--use_fake_modal_data",
+        type=int,
+        default=None,
+        choices=[0, 1],
+        help="When multimodal mode is enabled, use deterministic fake image/graph data.",
+    )
+    parser.add_argument(
+        "--hparams_json",
+        type=str,
+        default=None,
+        help="Optional JSON string for overriding model hparams such as batch_size.",
+    )
 
     pars_args = parser.parse_args()
     config_path = pars_args.config
@@ -49,6 +75,18 @@ if __name__ == "__main__":
         args['model']['drug_emb'] = pars_args.drug_emb
     if pars_args.data_path is not None:
         args['dataset']['adata_obj'] = pars_args.data_path
+    if "model" not in args:
+        args["model"] = {}
+    config_dir = Path(config_path).resolve().parent
+    args['dataset']['adata_obj'] = _resolve_path(config_dir, args['dataset'].get('adata_obj'))
+    args['model']['drug_emb'] = _resolve_path(config_dir, args['model'].get('drug_emb'))
+    if pars_args.drug_encoder_mode is not None:
+        args["model"]["drug_encoder_mode"] = pars_args.drug_encoder_mode
+    args["model"].setdefault("drug_encoder_mode", "original")
+    multimodal_drug_cfg = copy.deepcopy(args["model"].get("multimodal_drug", {}))
+    if pars_args.use_fake_modal_data is not None:
+        multimodal_drug_cfg["use_fake_modal_data"] = bool(pars_args.use_fake_modal_data)
+    args["model"]["multimodal_drug"] = multimodal_drug_cfg
     formatted_str = pprint.pformat(args)
 
     log_path = args['training']['save_dir']
@@ -67,9 +105,12 @@ if __name__ == "__main__":
     logging.info(f'Finish init drug embedding')
     device = "cuda" if torch.cuda.is_available() else "cpu"
     exp.init_model(
+        hparams=pars_args.hparams_json or '',
         mmd_co=args['model']['mmd_co'],
         celltype_co=args['model']['celltype_co'],
         seed=args["model"]['seed'],
+        drug_encoder_mode=args["model"].get("drug_encoder_mode", "original"),
+        multimodal_drug_config=args["model"].get("multimodal_drug", None),
     )
     exp.load_train()
     logging.info(f'Start training')
